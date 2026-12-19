@@ -11,7 +11,18 @@ abstract final class DummyData {
   static const String currentUserId = 'usr_current';
   static const String currentUsername = 'Diandra';
 
-  /// Menyimpan cache objek ComicModel dari API (mis. AniList) agar bisa tampil di Library & Watchlist.
+  /// Shared reactive authentication state (local state before Supabase Auth).
+  static final ValueNotifier<bool> isLoggedIn = ValueNotifier<bool>(false);
+
+  /// Shared reactive username for the active user session.
+  static final ValueNotifier<String> currentUsernameNotifier =
+      ValueNotifier<String>('Guest');
+
+  /// Shared reactive email for the active user session.
+  static final ValueNotifier<String> currentUserEmailNotifier =
+      ValueNotifier<String>('');
+
+  /// Menyimpan cache objek ComicModel dari API (mis. AniList) agar bisa tampil di Library.
   static final Map<String, ComicModel> _cachedComics = {};
 
   static final List<ComicModel> comics = [
@@ -267,45 +278,61 @@ abstract final class DummyData {
   static final ValueNotifier<Set<String>> bookmarkedIds =
       ValueNotifier<Set<String>>({});
 
-  /// Shared reactive reading history / watchlist: ordered list of comic IDs (mulai kosong).
+  /// Shared reactive reading history: ordered list of comic IDs (most recent first).
   static final ValueNotifier<List<String>> readComicIds =
-      ValueNotifier<List<String>>([]);
+      ValueNotifier<List<String>>(['comic_001']);
 
-  /// Maps comicId -> last read episodeId (mulai kosong).
-  static final Map<String, String> lastReadEpisodeByComic = {};
+  /// Maps comicId -> last read episodeId.
+  static final Map<String, String> lastReadEpisodeByComic = {
+    'comic_001': 'ep_001_02',
+  };
 
   /// Shared reactive list of comments posted by the current user.
   static final ValueNotifier<List<CommentModel>> userComments =
       ValueNotifier<List<CommentModel>>([]);
 
-  /// Simpan objek ComicModel ke cache agar bisa ditampilkan di Library & Watchlist.
+  /// Simpan objek ComicModel ke cache agar bisa ditampilkan di Library.
   static void cacheComic(ComicModel comic) {
     _cachedComics[comic.id] = comic;
+  }
+
+  /// Cari ComicModel berdasarkan ID dari cache API maupun daftar dummy.
+  static ComicModel? getComicById(String comicId) {
+    final cached = _cachedComics[comicId];
+    if (cached != null) return cached;
+    for (final dummy in comics) {
+      if (dummy.id == comicId) return dummy;
+    }
+    return null;
+  }
+
+  /// Simpan sesi login lokal dari input email atau username.
+  static void loginUser({required String identifier}) {
+    final trimmed = identifier.trim();
+    if (trimmed.isEmpty) return;
+
+    final isEmail = trimmed.contains('@');
+    final username = isEmail ? trimmed.split('@').first.trim() : trimmed;
+    currentUsernameNotifier.value = username.isNotEmpty
+        ? username
+        : currentUsername;
+    currentUserEmailNotifier.value = isEmail
+        ? trimmed
+        : '${username.toLowerCase()}@rc-comic.app';
+    isLoggedIn.value = true;
+  }
+
+  /// Reset sesi login lokal ke status guest / belum login.
+  static void logoutUser() {
+    isLoggedIn.value = false;
+    currentUsernameNotifier.value = 'Guest';
+    currentUserEmailNotifier.value = '';
   }
 
   /// Ambil daftar ComicModel yang sedang di-bookmark (prioritas dari cache API, fallback ke DummyData.comics).
   static List<ComicModel> getBookmarkedComics() {
     final result = <ComicModel>[];
     for (final id in bookmarkedIds.value) {
-      final cached = _cachedComics[id];
-      if (cached != null) {
-        result.add(cached);
-        continue;
-      }
-      for (final dummy in comics) {
-        if (dummy.id == id) {
-          result.add(dummy);
-          break;
-        }
-      }
-    }
-    return result;
-  }
-
-  /// Ambil daftar ComicModel di Watchlist / riwayat baca (prioritas dari cache API, fallback ke DummyData.comics).
-  static List<ComicModel> getReadComics() {
-    final result = <ComicModel>[];
-    for (final id in readComicIds.value) {
       final cached = _cachedComics[id];
       if (cached != null) {
         result.add(cached);
@@ -368,12 +395,17 @@ abstract final class DummyData {
     required String content,
     bool isSpoiler = false,
   }) {
+    final activeUsername =
+        isLoggedIn.value && currentUsernameNotifier.value.trim().isNotEmpty
+        ? currentUsernameNotifier.value
+        : currentUsername;
+
     final newComment = CommentModel(
       id: 'cmt_${DateTime.now().millisecondsSinceEpoch}',
       comicId: comicId,
       episodeId: episodeId,
       userId: currentUserId,
-      username: currentUsername,
+      username: activeUsername,
       userAvatar: null,
       content: content.trim(),
       createdAt: DateTime.now(),
