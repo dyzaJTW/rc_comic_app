@@ -49,14 +49,14 @@ class ApiService {
   /// Mengambil daftar komik aman (isAdult: false) dari AniList GraphQL API
   Future<List<ComicModel>> fetchComics({String? genre, String? query}) async {
     const gqlQuery = '''
-      query (\$page: Int, \$perPage: Int, \$search: String, \$genre: String) {
+      query (\$page: Int, \$perPage: Int, \$search: String, \$genre_in: [String]) {
         Page(page: \$page, perPage: \$perPage) {
           media(
             type: MANGA,
             isAdult: false,
             sort: POPULARITY_DESC,
             search: \$search,
-            genre: \$genre
+            genre_in: \$genre_in
           ) {
             id
             title {
@@ -91,7 +91,7 @@ class ApiService {
     if (normalizedGenre != null &&
         normalizedGenre.isNotEmpty &&
         normalizedGenre.toLowerCase() != 'all') {
-      variables['genre'] = normalizedGenre;
+      variables['genre_in'] = [normalizedGenre];
     }
 
     final response = await http.post(

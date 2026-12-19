@@ -32,6 +32,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
   String? _errorMessage;
   String _searchQuery = '';
   String _selectedGenre = 'All';
+  int _loadRequestId = 0;
 
   @override
   void initState() {
@@ -46,20 +47,23 @@ class _ExploreScreenState extends State<ExploreScreen> {
   }
 
   Future<void> _loadComics() async {
+    final requestId = ++_loadRequestId;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
     try {
-      final comics = await _apiService.fetchComics();
-      if (!mounted) return;
+      final comics = await _apiService.fetchComics(
+        genre: _selectedGenre == 'All' ? null : _selectedGenre,
+      );
+      if (!mounted || requestId != _loadRequestId) return;
       setState(() {
         _allComics = comics;
         _isLoading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || requestId != _loadRequestId) return;
       setState(() {
         _errorMessage = e.toString();
         _isLoading = false;
@@ -69,13 +73,13 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   List<ComicModel> get _filteredComics {
     final query = _searchQuery.trim().toLowerCase();
-    final genreFilter = _selectedGenre.toLowerCase();
+    final genreFilter = _selectedGenre.trim().toLowerCase();
 
     return _allComics.where((comic) {
       final matchesGenre =
           _selectedGenre == 'All' ||
           comic.genres.any(
-            (genre) => genre.toLowerCase().contains(genreFilter),
+            (genre) => genre.trim().toLowerCase() == genreFilter,
           );
 
       if (!matchesGenre) return false;
@@ -94,10 +98,14 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   void _resetFilters() {
     _searchController.clear();
+    final shouldReload = _selectedGenre != 'All';
     setState(() {
       _searchQuery = '';
       _selectedGenre = 'All';
     });
+    if (shouldReload) {
+      _loadComics();
+    }
   }
 
   @override
@@ -208,7 +216,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
                       onTap: () {
+                        if (_selectedGenre == genre) return;
                         setState(() => _selectedGenre = genre);
+                        _loadComics();
                       },
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
@@ -497,8 +507,8 @@ class _EmptyExploreState extends StatelessWidget {
   Widget build(BuildContext context) {
     final trimmed = query.trim();
     final description = trimmed.isNotEmpty
-        ? 'No comics matched "$trimmed" in $genre.'
-        : 'No comics available in $genre right now.';
+        ? 'Tidak ada komik yang cocok dengan "$trimmed" di genre $genre.'
+        : 'Tidak ada komik untuk genre ini.';
 
     return Center(
       child: Padding(

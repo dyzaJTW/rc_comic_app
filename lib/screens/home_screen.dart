@@ -33,9 +33,11 @@ class _HomeScreenState extends State<HomeScreen> {
   List<_ContinueReadingItem> _continueReadingItems = [];
 
   bool _isLoading = true;
+  bool _isCategoryLoading = false;
   String? _errorMessage;
   int _currentHeroIndex = 0;
   String _selectedCategory = 'All';
+  int _categoryRequestId = 0;
 
   @override
   void initState() {
@@ -51,36 +53,69 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadComics() async {
+    final requestId = ++_categoryRequestId;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
     try {
-      final comics = await _apiService.fetchComics();
-      if (!mounted) return;
+      final comics = await _apiService.fetchComics(
+        genre: _selectedCategory == 'All' ? null : _selectedCategory,
+      );
+      if (!mounted || requestId != _categoryRequestId) return;
 
       setState(() {
         _allComics = comics;
-        // Ambil 5 komik pertama untuk hero carousel (karena MangaDex tidak punya flag isFeatured)
-        _featuredComics = comics.take(5).toList();
-        _continueReadingItems = comics
-            .take(6)
-            .map(
-              (comic) => _ContinueReadingItem(
-                comic: comic,
-                chapterLabel: 'Ch. 1',
-                progress: 0.25,
-              ),
-            )
-            .toList();
+        if (_selectedCategory == 'All' || _featuredComics.isEmpty) {
+          // Ambil 5 komik pertama untuk hero carousel (karena AniList tidak punya flag isFeatured)
+          _featuredComics = comics.take(5).toList();
+          _continueReadingItems = comics
+              .take(6)
+              .map(
+                (comic) => _ContinueReadingItem(
+                  comic: comic,
+                  chapterLabel: 'Ch. 1',
+                  progress: 0.25,
+                ),
+              )
+              .toList();
+        }
         _isLoading = false;
+        _isCategoryLoading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || requestId != _categoryRequestId) return;
       setState(() {
         _errorMessage = e.toString();
         _isLoading = false;
+        _isCategoryLoading = false;
+      });
+    }
+  }
+
+  Future<void> _selectCategory(String category) async {
+    if (category == _selectedCategory) return;
+    final requestId = ++_categoryRequestId;
+    setState(() {
+      _selectedCategory = category;
+      _isCategoryLoading = true;
+    });
+
+    try {
+      final comics = await _apiService.fetchComics(
+        genre: category == 'All' ? null : category,
+      );
+      if (!mounted || requestId != _categoryRequestId) return;
+      setState(() {
+        _allComics = comics;
+        _isCategoryLoading = false;
+      });
+    } catch (_) {
+      if (!mounted || requestId != _categoryRequestId) return;
+      setState(() {
+        _allComics = [];
+        _isCategoryLoading = false;
       });
     }
   }
@@ -89,11 +124,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_selectedCategory == 'All') {
       return _allComics;
     }
-    final query = _selectedCategory.toLowerCase();
+    final query = _selectedCategory.trim().toLowerCase();
     return _allComics
         .where(
           (comic) => comic.genres.any(
-            (genre) => genre.toLowerCase().contains(query),
+            (genre) => genre.trim().toLowerCase() == query,
           ),
         )
         .toList();
@@ -171,9 +206,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         _CategoryFilterBar(
                           categories: _categories,
                           selectedCategory: _selectedCategory,
-                          onSelected: (category) {
-                            setState(() => _selectedCategory = category);
-                          },
+                          onSelected: _selectCategory,
                         ),
                         if (_continueReadingItems.isNotEmpty) ...[
                           const SizedBox(height: 24),
@@ -199,17 +232,24 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 12),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: filteredComics.isEmpty
-                              ? _EmptyCategoryCard(
-                                  category: _selectedCategory,
-                                  onReset: () {
-                                    setState(() => _selectedCategory = 'All');
-                                  },
+                          child: _isCategoryLoading
+                              ? const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 32),
+                                  child: Center(
+                                    child: CircularProgressIndicator(
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
                                 )
-                              : _DailyUpdatesGrid(
-                                  comics: filteredComics,
-                                  onComicTap: _openComicDetail,
-                                ),
+                              : filteredComics.isEmpty
+                                  ? _EmptyCategoryCard(
+                                      category: _selectedCategory,
+                                      onReset: () => _selectCategory('All'),
+                                    )
+                                  : _DailyUpdatesGrid(
+                                      comics: filteredComics,
+                                      onComicTap: _openComicDetail,
+                                    ),
                         ),
                       ],
                     ),
@@ -946,19 +986,20 @@ class _EmptyCategoryCard extends StatelessWidget {
             color: AppColors.textSecondary,
           ),
           const SizedBox(height: 10),
-          Text(
-            'No $category comics found',
-            style: const TextStyle(
+          const Text(
+            'Tidak ada komik untuk genre ini',
+            textAlign: TextAlign.center,
+            style: TextStyle(
               color: AppColors.textPrimary,
               fontSize: 15,
               fontWeight: FontWeight.w700,
             ),
           ),
           const SizedBox(height: 6),
-          const Text(
-            'Try another category or reset the filter to browse all updates.',
+          Text(
+            'Belum ada komik dengan genre $category saat ini.',
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               color: AppColors.textSecondary,
               fontSize: 12.5,
             ),
