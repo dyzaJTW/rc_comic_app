@@ -58,6 +58,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _loadCommentsForEpisode(_currentEpisode.id);
     _loadPanels(_currentEpisode.id);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      DummyData.cacheComic(widget.comic);
       DummyData.markEpisodeRead(
         comicId: widget.comic.id,
         episodeId: _currentEpisode.id,
@@ -147,6 +148,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       _loadCommentsForEpisode(episode.id);
     });
     _loadPanels(episode.id);
+    DummyData.cacheComic(widget.comic);
     DummyData.markEpisodeRead(comicId: widget.comic.id, episodeId: episode.id);
     widget.onEpisodeRead?.call(episode.id);
     if (_scrollController.hasClients) {

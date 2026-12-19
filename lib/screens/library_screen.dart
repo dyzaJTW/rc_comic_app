@@ -48,10 +48,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   List<ComicModel> _historyComicsFrom(List<String> readComicIds) {
-    return readComicIds
-        .map(DummyData.getComicById)
-        .whereType<ComicModel>()
-        .toList();
+    return DummyData.getReadComics();
   }
 
   _LibraryProgress _progressForComic(ComicModel comic) {

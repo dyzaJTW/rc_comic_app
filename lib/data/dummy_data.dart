@@ -280,12 +280,10 @@ abstract final class DummyData {
 
   /// Shared reactive reading history: ordered list of comic IDs (most recent first).
   static final ValueNotifier<List<String>> readComicIds =
-      ValueNotifier<List<String>>(['comic_001']);
+      ValueNotifier<List<String>>([]);
 
   /// Maps comicId -> last read episodeId.
-  static final Map<String, String> lastReadEpisodeByComic = {
-    'comic_001': 'ep_001_02',
-  };
+  static final Map<String, String> lastReadEpisodeByComic = {};
 
   /// Shared reactive list of comments posted by the current user.
   static final ValueNotifier<List<CommentModel>> userComments =
@@ -343,6 +341,18 @@ abstract final class DummyData {
           result.add(dummy);
           break;
         }
+      }
+    }
+    return result;
+  }
+
+  /// Ambil daftar ComicModel dari riwayat baca (prioritas dari cache API, fallback ke DummyData.comics).
+  static List<ComicModel> getReadComics() {
+    final result = <ComicModel>[];
+    for (final id in readComicIds.value) {
+      final comic = getComicById(id);
+      if (comic != null) {
+        result.add(comic);
       }
     }
     return result;

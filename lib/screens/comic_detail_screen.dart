@@ -126,6 +126,7 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
   }
 
   void _openEpisodeReader(EpisodeModel episode) {
+    DummyData.cacheComic(widget.comic);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ComicReaderScreen(
