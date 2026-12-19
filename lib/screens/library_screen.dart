@@ -47,16 +47,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  List<ComicModel> _bookmarkedComicsFrom(Set<String> bookmarkedIds) {
-    return DummyData.comics
-        .where((comic) => bookmarkedIds.contains(comic.id))
-        .toList();
-  }
-
   List<ComicModel> _historyComicsFrom(List<String> readComicIds) {
-    final comicsById = {for (final comic in DummyData.comics) comic.id: comic};
     return readComicIds
-        .map((id) => comicsById[id])
+        .map(DummyData.getComicById)
         .whereType<ComicModel>()
         .toList();
   }
@@ -189,7 +182,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             return ValueListenableBuilder<List<String>>(
               valueListenable: DummyData.readComicIds,
               builder: (context, readComicIds, _) {
-                final bookmarkedComics = _bookmarkedComicsFrom(bookmarkedIds);
+                final bookmarkedComics = DummyData.getBookmarkedComics();
                 final historyComics = _historyComicsFrom(readComicIds);
                 final activeComics = _selectedTabIndex == 0
                     ? bookmarkedComics

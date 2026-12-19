@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:rc_comic_app/api_service.dart';
 import 'package:rc_comic_app/core/theme/app_colors.dart';
+import 'package:rc_comic_app/data/dummy_data.dart';
 import 'package:rc_comic_app/screens/main_screen.dart';
 
 /// Authentication entry screen with sign-in/sign-up toggle and guest access.
@@ -16,6 +18,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool _obscurePassword = true;
   bool _isSignUpMode = false;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -30,6 +33,56 @@ class _LoginScreenState extends State<LoginScreen> {
         builder: (_) => const MainScreen(),
       ),
     );
+  }
+
+  Future<void> _handleLogin() async {
+    if (_isSubmitting) return;
+
+    final identifier = _identifierController.text.trim();
+    final password = _passwordController.text;
+
+    if (identifier.isEmpty || password.isEmpty) {
+      _showFeedback('Email/username and password cannot be empty');
+      return;
+    }
+
+    setState(() => _isSubmitting = true);
+
+    try {
+      final success = await const ApiService().login(
+        email: identifier,
+        password: password,
+      );
+      if (!mounted) return;
+
+      if (success) {
+        DummyData.loginUser(identifier: identifier);
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop(true);
+        } else {
+          _enterMainApp();
+        }
+      } else {
+        _showFeedback('Sign in failed. Please check your credentials.');
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showFeedback('Unable to sign in right now. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
+    }
+  }
+
+  void _continueAsGuest() {
+    if (_isSubmitting) return;
+    DummyData.logoutUser();
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop(false);
+    } else {
+      _enterMainApp();
+    }
   }
 
   void _showFeedback(String message) {
@@ -150,7 +203,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: _passwordController,
                     obscureText: _obscurePassword,
                     textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _enterMainApp(),
+                    onSubmitted: (_) => _handleLogin(),
                     style: const TextStyle(
                       color: AppColors.textPrimary,
                       fontSize: 14,
@@ -206,7 +259,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     width: double.infinity,
                     height: 50,
                     child: ElevatedButton(
-                      onPressed: _enterMainApp,
+                      onPressed: _isSubmitting ? null : _handleLogin,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primary,
                         foregroundColor: AppColors.background,
@@ -217,7 +270,16 @@ class _LoginScreenState extends State<LoginScreen> {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      child: Text(_isSignUpMode ? 'Sign Up' : 'Sign In'),
+                      child: _isSubmitting
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                                color: AppColors.background,
+                              ),
+                            )
+                          : Text(_isSignUpMode ? 'Sign Up' : 'Sign In'),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -225,7 +287,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     width: double.infinity,
                     height: 48,
                     child: OutlinedButton(
-                      onPressed: _enterMainApp,
+                      onPressed: _isSubmitting ? null : _continueAsGuest,
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.textPrimary,
                         side: const BorderSide(color: AppColors.border),

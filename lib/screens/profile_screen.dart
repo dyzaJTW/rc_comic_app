@@ -182,18 +182,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  void _handleLogOut() {
-    Navigator.of(context).pushAndRemoveUntil(
+  void _openLoginScreen() {
+    Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const LoginScreen()),
-      (route) => false,
     );
   }
 
+  void _handleLogOut() {
+    DummyData.logoutUser();
+    _showFeedback('Signed out');
+  }
+
   String _comicTitleFor(String comicId) {
-    for (final comic in DummyData.comics) {
-      if (comic.id == comicId) return comic.title;
-    }
-    return 'Unknown Series';
+    return DummyData.getComicById(comicId)?.title ?? 'Unknown Series';
   }
 
   @override
@@ -217,104 +218,296 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.border, width: 1),
-                ),
-                child: Column(
-                  children: [
-                    const Row(
-                      children: [
-                        ImagePlaceholder(
-                          imagePath: null,
-                          width: 72,
-                          height: 72,
-                          borderRadius: 36,
-                          backgroundColor: Color(0xFF1C1B1B),
-                          borderColor: AppColors.primary,
-                          placeholderIcon: Icons.person_rounded,
-                          iconSize: 34,
-                          iconColor: AppColors.textPrimary,
+              ValueListenableBuilder<bool>(
+                valueListenable: DummyData.isLoggedIn,
+                builder: (context, isLoggedIn, _) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: AppColors.border, width: 1),
                         ),
-                        SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Akira Sato',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: AppColors.textPrimary,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.3,
-                                ),
+                        child: Column(
+                          children: [
+                            if (isLoggedIn)
+                              ValueListenableBuilder<String>(
+                                valueListenable:
+                                    DummyData.currentUsernameNotifier,
+                                builder: (context, username, _) {
+                                  return ValueListenableBuilder<String>(
+                                    valueListenable:
+                                        DummyData.currentUserEmailNotifier,
+                                    builder: (context, email, _) {
+                                      return Row(
+                                        children: [
+                                          const ImagePlaceholder(
+                                            imagePath: null,
+                                            width: 72,
+                                            height: 72,
+                                            borderRadius: 36,
+                                            backgroundColor: Color(0xFF1C1B1B),
+                                            borderColor: AppColors.primary,
+                                            placeholderIcon:
+                                                Icons.person_rounded,
+                                            iconSize: 34,
+                                            iconColor: AppColors.textPrimary,
+                                          ),
+                                          const SizedBox(width: 14),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  username,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    color:
+                                                        AppColors.textPrimary,
+                                                    fontSize: 20,
+                                                    fontWeight: FontWeight.w800,
+                                                    letterSpacing: -0.3,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 3),
+                                                Text(
+                                                  email,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    color:
+                                                        AppColors.textSecondary,
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      );
+                                    },
+                                  );
+                                },
+                              )
+                            else
+                              Column(
+                                children: [
+                                  const Row(
+                                    children: [
+                                      ImagePlaceholder(
+                                        imagePath: null,
+                                        width: 72,
+                                        height: 72,
+                                        borderRadius: 36,
+                                        backgroundColor: Color(0xFF1C1B1B),
+                                        borderColor: AppColors.border,
+                                        placeholderIcon:
+                                            Icons.person_outline_rounded,
+                                        iconSize: 34,
+                                        iconColor: AppColors.textSecondary,
+                                      ),
+                                      SizedBox(width: 14),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Guest Reader',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: AppColors.textPrimary,
+                                                fontSize: 20,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: -0.3,
+                                              ),
+                                            ),
+                                            SizedBox(height: 3),
+                                            Text(
+                                              'Sign in to sync your bookmarks and reading history',
+                                              style: TextStyle(
+                                                color: AppColors.textSecondary,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 16),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    height: 44,
+                                    child: ElevatedButton.icon(
+                                      onPressed: _openLoginScreen,
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppColors.primary,
+                                        foregroundColor: AppColors.background,
+                                        elevation: 0,
+                                        shape: const StadiumBorder(),
+                                        textStyle: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.login_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Sign In / Register'),
+                                    ),
+                                  ),
+                                ],
                               ),
-                              SizedBox(height: 3),
-                              Text(
-                                '@akira_reads',
-                                style: TextStyle(
-                                  color: AppColors.textSecondary,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w500,
+                            const SizedBox(height: 18),
+                            const Divider(color: AppColors.border, height: 1),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                ValueListenableBuilder<List<String>>(
+                                  valueListenable: DummyData.readComicIds,
+                                  builder: (context, readComicIds, _) {
+                                    return _StatCell(
+                                      value: '${readComicIds.length}',
+                                      label: 'Read',
+                                    );
+                                  },
                                 ),
-                              ),
-                            ],
-                          ),
+                                Container(
+                                  width: 1,
+                                  height: 32,
+                                  color: AppColors.border,
+                                ),
+                                ValueListenableBuilder<Set<String>>(
+                                  valueListenable: DummyData.bookmarkedIds,
+                                  builder: (context, bookmarkedIds, _) {
+                                    return _StatCell(
+                                      value: '${bookmarkedIds.length}',
+                                      label: 'Bookmarks',
+                                    );
+                                  },
+                                ),
+                                Container(
+                                  width: 1,
+                                  height: 32,
+                                  color: AppColors.border,
+                                ),
+                                ValueListenableBuilder<List<CommentModel>>(
+                                  valueListenable: DummyData.userComments,
+                                  builder: (context, userComments, _) {
+                                    return _StatCell(
+                                      value: '${userComments.length}',
+                                      label: 'Comments',
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    const Divider(color: AppColors.border, height: 1),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
+                      ),
+                      if (isLoggedIn)
                         ValueListenableBuilder<List<String>>(
                           valueListenable: DummyData.readComicIds,
                           builder: (context, readComicIds, _) {
-                            return _StatCell(
-                              value: '${readComicIds.length}',
-                              label: 'Read',
+                            if (readComicIds.isEmpty) {
+                              return const SizedBox.shrink();
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const SizedBox(height: 22),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    const Text(
+                                      'Reading History',
+                                      style: TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.4,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${readComicIds.length} series',
+                                      style: const TextStyle(
+                                        color: AppColors.primary,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                ...readComicIds.take(3).map((comicId) {
+                                  final lastEpId =
+                                      DummyData.lastReadEpisodeByComic[comicId];
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.surface,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: AppColors.border,
+                                          width: 1,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.history_rounded,
+                                            size: 18,
+                                            color: AppColors.primary,
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              _comicTitleFor(comicId),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: AppColors.textPrimary,
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          if (lastEpId != null)
+                                            Text(
+                                              lastEpId,
+                                              style: const TextStyle(
+                                                color: AppColors.textSecondary,
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                }),
+                              ],
                             );
                           },
                         ),
-                        Container(
-                          width: 1,
-                          height: 32,
-                          color: AppColors.border,
-                        ),
-                        ValueListenableBuilder<Set<String>>(
-                          valueListenable: DummyData.bookmarkedIds,
-                          builder: (context, bookmarkedIds, _) {
-                            return _StatCell(
-                              value: '${bookmarkedIds.length}',
-                              label: 'Bookmarks',
-                            );
-                          },
-                        ),
-                        Container(
-                          width: 1,
-                          height: 32,
-                          color: AppColors.border,
-                        ),
-                        ValueListenableBuilder<List<CommentModel>>(
-                          valueListenable: DummyData.userComments,
-                          builder: (context, userComments, _) {
-                            return _StatCell(
-                              value: '${userComments.length}',
-                              label: 'Comments',
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                    ],
+                  );
+                },
               ),
               ValueListenableBuilder<List<CommentModel>>(
                 valueListenable: DummyData.userComments,
@@ -452,27 +645,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 subtitle: 'Prototype • DummyData',
                 onTap: _openApiEndpointDialog,
               ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: OutlinedButton.icon(
-                  onPressed: _handleLogOut,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.primary,
-                    side: const BorderSide(
-                      color: AppColors.primary,
-                      width: 1.5,
-                    ),
-                    shape: const StadiumBorder(),
-                    textStyle: const TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  icon: const Icon(Icons.logout_rounded, size: 19),
-                  label: const Text('Log Out'),
-                ),
+              ValueListenableBuilder<bool>(
+                valueListenable: DummyData.isLoggedIn,
+                builder: (context, isLoggedIn, _) {
+                  if (!isLoggedIn) {
+                    return const SizedBox.shrink();
+                  }
+                  return Column(
+                    children: [
+                      const SizedBox(height: 24),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: OutlinedButton.icon(
+                          onPressed: _handleLogOut,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.primary,
+                            side: const BorderSide(
+                              color: AppColors.primary,
+                              width: 1.5,
+                            ),
+                            shape: const StadiumBorder(),
+                            textStyle: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          icon: const Icon(Icons.logout_rounded, size: 19),
+                          label: const Text('Log Out'),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           ),

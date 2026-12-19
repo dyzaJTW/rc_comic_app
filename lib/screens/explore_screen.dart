@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:rc_comic_app/api_service.dart';
 import 'package:rc_comic_app/core/theme/app_colors.dart';
-import 'package:rc_comic_app/data/dummy_data.dart';
 import 'package:rc_comic_app/models/comic_model.dart';
 import 'package:rc_comic_app/screens/comic_detail_screen.dart';
 import 'package:rc_comic_app/widgets/image_placeholder.dart';
 
 /// Discovery screen with live title/author search, horizontal genre chips,
-/// and a responsive grid of comic cards.
+/// and a responsive grid of comic cards fetched from MangaDex API.
 class ExploreScreen extends StatefulWidget {
   const ExploreScreen({super.key});
 
@@ -24,9 +24,20 @@ class _ExploreScreenState extends State<ExploreScreen> {
     'Thriller',
   ];
 
+  final ApiService _apiService = const ApiService();
   final TextEditingController _searchController = TextEditingController();
+
+  List<ComicModel> _allComics = [];
+  bool _isLoading = true;
+  String? _errorMessage;
   String _searchQuery = '';
   String _selectedGenre = 'All';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadComics();
+  }
 
   @override
   void dispose() {
@@ -34,12 +45,35 @@ class _ExploreScreenState extends State<ExploreScreen> {
     super.dispose();
   }
 
+  Future<void> _loadComics() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final comics = await _apiService.fetchComics();
+      if (!mounted) return;
+      setState(() {
+        _allComics = comics;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = e.toString();
+        _isLoading = false;
+      });
+    }
+  }
+
   List<ComicModel> get _filteredComics {
     final query = _searchQuery.trim().toLowerCase();
     final genreFilter = _selectedGenre.toLowerCase();
 
-    return DummyData.comics.where((comic) {
-      final matchesGenre = _selectedGenre == 'All' ||
+    return _allComics.where((comic) {
+      final matchesGenre =
+          _selectedGenre == 'All' ||
           comic.genres.any(
             (genre) => genre.toLowerCase().contains(genreFilter),
           );
@@ -54,9 +88,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   void _openComicDetail(ComicModel comic) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => ComicDetailScreen(comic: comic),
-      ),
+      MaterialPageRoute<void>(builder: (_) => ComicDetailScreen(comic: comic)),
     );
   }
 
@@ -228,35 +260,82 @@ class _ExploreScreenState extends State<ExploreScreen> {
               ),
             ),
             Expanded(
-              child: filteredComics.isEmpty
+              child: _isLoading
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        color: AppColors.primary,
+                      ),
+                    )
+                  : _errorMessage != null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.wifi_off_rounded,
+                              size: 36,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(height: 10),
+                            const Text(
+                              'Gagal memuat katalog komik',
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            ElevatedButton(
+                              onPressed: _loadComics,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.primary,
+                                foregroundColor: AppColors.background,
+                                shape: const StadiumBorder(),
+                              ),
+                              child: const Text('Coba Lagi'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : filteredComics.isEmpty
                   ? _EmptyExploreState(
                       query: _searchQuery,
                       genre: _selectedGenre,
                       onReset: _resetFilters,
                     )
-                  : LayoutBuilder(
-                      builder: (context, constraints) {
-                        final crossAxisCount =
-                            constraints.maxWidth >= 560 ? 3 : 2;
-                        return GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
-                          itemCount: filteredComics.length,
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: crossAxisCount,
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
-                            childAspectRatio: 0.53,
-                          ),
-                          itemBuilder: (context, index) {
-                            final comic = filteredComics[index];
-                            return _ExploreComicCard(
-                              comic: comic,
-                              onTap: () => _openComicDetail(comic),
-                            );
-                          },
-                        );
-                      },
+                  : RefreshIndicator(
+                      color: AppColors.primary,
+                      backgroundColor: AppColors.surface,
+                      onRefresh: _loadComics,
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final crossAxisCount = constraints.maxWidth >= 560
+                              ? 3
+                              : 2;
+                          return GridView.builder(
+                            padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
+                            itemCount: filteredComics.length,
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: crossAxisCount,
+                                  crossAxisSpacing: 12,
+                                  mainAxisSpacing: 12,
+                                  childAspectRatio: 0.53,
+                                ),
+                            itemBuilder: (context, index) {
+                              final comic = filteredComics[index];
+                              return _ExploreComicCard(
+                                comic: comic,
+                                onTap: () => _openComicDetail(comic),
+                              );
+                            },
+                          );
+                        },
+                      ),
                     ),
             ),
           ],
@@ -267,18 +346,16 @@ class _ExploreScreenState extends State<ExploreScreen> {
 }
 
 class _ExploreComicCard extends StatelessWidget {
-  const _ExploreComicCard({
-    required this.comic,
-    required this.onTap,
-  });
+  const _ExploreComicCard({required this.comic, required this.onTap});
 
   final ComicModel comic;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final primaryGenre =
-        comic.genres.isNotEmpty ? comic.genres.first : comic.status;
+    final primaryGenre = comic.genres.isNotEmpty
+        ? comic.genres.first
+        : comic.status;
 
     return Material(
       color: AppColors.surface,

@@ -17,6 +17,17 @@ class RcComicApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
       home: const LoginScreen(),
+      builder: (context, child) {
+        return ColoredBox(
+          color: const Color(0xFF0A0A0A),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: child,
+            ),
+          ),
+        );
+      },
     );
   }
 }

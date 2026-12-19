@@ -11,6 +11,9 @@ abstract final class DummyData {
   static const String currentUserId = 'usr_current';
   static const String currentUsername = 'Diandra';
 
+  /// Menyimpan cache objek ComicModel dari API (mis. AniList) agar bisa tampil di Library & Watchlist.
+  static final Map<String, ComicModel> _cachedComics = {};
+
   static final List<ComicModel> comics = [
     const ComicModel(
       id: 'comic_001',
@@ -260,29 +263,63 @@ abstract final class DummyData {
     ),
   ];
 
-  /// Shared reactive set of bookmarked comic IDs synced across screens.
+  /// Shared reactive set of bookmarked comic IDs synced across screens (mulai kosong).
   static final ValueNotifier<Set<String>> bookmarkedIds =
-      ValueNotifier<Set<String>>(
-        comics
-            .where(
-              (comic) => comic.isFeatured || comic.subscriberCount >= 190000,
-            )
-            .map((comic) => comic.id)
-            .toSet(),
-      );
+      ValueNotifier<Set<String>>({});
 
-  /// Shared reactive reading history: ordered list of comic IDs (most recent first).
+  /// Shared reactive reading history / watchlist: ordered list of comic IDs (mulai kosong).
   static final ValueNotifier<List<String>> readComicIds =
-      ValueNotifier<List<String>>(['comic_001']);
+      ValueNotifier<List<String>>([]);
 
-  /// Maps comicId -> last read episodeId.
-  static final Map<String, String> lastReadEpisodeByComic = {
-    'comic_001': 'ep_001_02',
-  };
+  /// Maps comicId -> last read episodeId (mulai kosong).
+  static final Map<String, String> lastReadEpisodeByComic = {};
 
   /// Shared reactive list of comments posted by the current user.
   static final ValueNotifier<List<CommentModel>> userComments =
       ValueNotifier<List<CommentModel>>([]);
+
+  /// Simpan objek ComicModel ke cache agar bisa ditampilkan di Library & Watchlist.
+  static void cacheComic(ComicModel comic) {
+    _cachedComics[comic.id] = comic;
+  }
+
+  /// Ambil daftar ComicModel yang sedang di-bookmark (prioritas dari cache API, fallback ke DummyData.comics).
+  static List<ComicModel> getBookmarkedComics() {
+    final result = <ComicModel>[];
+    for (final id in bookmarkedIds.value) {
+      final cached = _cachedComics[id];
+      if (cached != null) {
+        result.add(cached);
+        continue;
+      }
+      for (final dummy in comics) {
+        if (dummy.id == id) {
+          result.add(dummy);
+          break;
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Ambil daftar ComicModel di Watchlist / riwayat baca (prioritas dari cache API, fallback ke DummyData.comics).
+  static List<ComicModel> getReadComics() {
+    final result = <ComicModel>[];
+    for (final id in readComicIds.value) {
+      final cached = _cachedComics[id];
+      if (cached != null) {
+        result.add(cached);
+        continue;
+      }
+      for (final dummy in comics) {
+        if (dummy.id == id) {
+          result.add(dummy);
+          break;
+        }
+      }
+    }
+    return result;
+  }
 
   /// Returns `true` if [comicId] is currently bookmarked.
   static bool isBookmarked(String comicId) {

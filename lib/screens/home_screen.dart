@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:rc_comic_app/api_service.dart';
 import 'package:rc_comic_app/core/theme/app_colors.dart';
-import 'package:rc_comic_app/data/dummy_data.dart';
 import 'package:rc_comic_app/models/comic_model.dart';
 import 'package:rc_comic_app/screens/comic_detail_screen.dart';
 import 'package:rc_comic_app/widgets/image_placeholder.dart';
@@ -25,10 +25,15 @@ class _HomeScreenState extends State<HomeScreen> {
     'Horror',
   ];
 
+  final ApiService _apiService = const ApiService();
   late final PageController _heroController;
-  late final List<ComicModel> _featuredComics;
-  late final List<_ContinueReadingItem> _continueReadingItems;
 
+  List<ComicModel> _allComics = [];
+  List<ComicModel> _featuredComics = [];
+  List<_ContinueReadingItem> _continueReadingItems = [];
+
+  bool _isLoading = true;
+  String? _errorMessage;
   int _currentHeroIndex = 0;
   String _selectedCategory = 'All';
 
@@ -36,9 +41,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _heroController = PageController();
-    _featuredComics =
-        DummyData.comics.where((comic) => comic.isFeatured).toList();
-    _continueReadingItems = _buildContinueReadingItems();
+    _loadComics();
   }
 
   @override
@@ -47,36 +50,47 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  List<_ContinueReadingItem> _buildContinueReadingItems() {
-    final items = <_ContinueReadingItem>[];
-    for (final comic in DummyData.comics) {
-      final episodes = DummyData.episodesForComic(comic.id);
-      if (episodes.isEmpty) continue;
+  Future<void> _loadComics() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
 
-      final readCount = episodes.where((e) => e.isRead).length;
-      final lastChapterNumber =
-          readCount > 0 ? episodes[readCount - 1].episodeNumber : episodes.first.episodeNumber;
-      final progress = readCount > 0
-          ? (readCount / episodes.length).clamp(0.15, 1.0)
-          : 0.25;
+    try {
+      final comics = await _apiService.fetchComics();
+      if (!mounted) return;
 
-      items.add(
-        _ContinueReadingItem(
-          comic: comic,
-          chapterLabel: 'Ch. $lastChapterNumber',
-          progress: progress,
-        ),
-      );
+      setState(() {
+        _allComics = comics;
+        // Ambil 5 komik pertama untuk hero carousel (karena MangaDex tidak punya flag isFeatured)
+        _featuredComics = comics.take(5).toList();
+        _continueReadingItems = comics
+            .take(6)
+            .map(
+              (comic) => _ContinueReadingItem(
+                comic: comic,
+                chapterLabel: 'Ch. 1',
+                progress: 0.25,
+              ),
+            )
+            .toList();
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = e.toString();
+        _isLoading = false;
+      });
     }
-    return items;
   }
 
   List<ComicModel> get _filteredComics {
     if (_selectedCategory == 'All') {
-      return DummyData.comics;
+      return _allComics;
     }
     final query = _selectedCategory.toLowerCase();
-    return DummyData.comics
+    return _allComics
         .where(
           (comic) => comic.genres.any(
             (genre) => genre.toLowerCase().contains(query),
@@ -116,75 +130,91 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: _buildTopAppBar(),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.only(top: 16, bottom: 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_featuredComics.isNotEmpty) ...[
-              _FeaturedHeroCarousel(
-                comics: _featuredComics,
-                controller: _heroController,
-                currentIndex: _currentHeroIndex,
-                onPageChanged: (index) {
-                  setState(() => _currentHeroIndex = index);
-                },
-                onDotTap: (index) {
-                  _heroController.animateToPage(
-                    index,
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOutCubic,
-                  );
-                },
-                onReadNowTap: _openComicDetail,
-              ),
-              const SizedBox(height: 20),
-            ],
-            _CategoryFilterBar(
-              categories: _categories,
-              selectedCategory: _selectedCategory,
-              onSelected: (category) {
-                setState(() => _selectedCategory = category);
-              },
-            ),
-            if (_continueReadingItems.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              _SectionHeader(
-                title: 'Continue Reading',
-                trailingActionLabel: 'See all',
-                onTrailingTap: () {
-                  _showPlaceholderFeedback('Reading history coming soon');
-                },
-              ),
-              const SizedBox(height: 12),
-              _ContinueReadingList(
-                items: _continueReadingItems,
-                onItemTap: (item) => _openComicDetail(item.comic),
-              ),
-            ],
-            const SizedBox(height: 24),
-            const _SectionHeader(
-              title: 'Daily Updates',
-              trailingLabel: 'Popular',
-            ),
-            const SizedBox(height: 12),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: filteredComics.isEmpty
-                  ? _EmptyCategoryCard(
-                      category: _selectedCategory,
-                      onReset: () {
-                        setState(() => _selectedCategory = 'All');
-                      },
-                    )
-                  : _DailyUpdatesGrid(
-                      comics: filteredComics,
-                      onComicTap: _openComicDetail,
+      body: _isLoading
+          ? const Center(
+              child: CircularProgressIndicator(color: AppColors.primary),
+            )
+          : _errorMessage != null
+              ? _ErrorStateCard(
+                  message: _errorMessage!,
+                  onRetry: _loadComics,
+                )
+              : RefreshIndicator(
+                  color: AppColors.primary,
+                  backgroundColor: AppColors.surface,
+                  onRefresh: _loadComics,
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.only(top: 16, bottom: 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (_featuredComics.isNotEmpty) ...[
+                          _FeaturedHeroCarousel(
+                            comics: _featuredComics,
+                            controller: _heroController,
+                            currentIndex: _currentHeroIndex,
+                            onPageChanged: (index) {
+                              setState(() => _currentHeroIndex = index);
+                            },
+                            onDotTap: (index) {
+                              _heroController.animateToPage(
+                                index,
+                                duration: const Duration(milliseconds: 260),
+                                curve: Curves.easeOutCubic,
+                              );
+                            },
+                            onReadNowTap: _openComicDetail,
+                          ),
+                          const SizedBox(height: 20),
+                        ],
+                        _CategoryFilterBar(
+                          categories: _categories,
+                          selectedCategory: _selectedCategory,
+                          onSelected: (category) {
+                            setState(() => _selectedCategory = category);
+                          },
+                        ),
+                        if (_continueReadingItems.isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          _SectionHeader(
+                            title: 'Continue Reading',
+                            trailingActionLabel: 'See all',
+                            onTrailingTap: () {
+                              _showPlaceholderFeedback(
+                                  'Reading history coming soon');
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          _ContinueReadingList(
+                            items: _continueReadingItems,
+                            onItemTap: (item) => _openComicDetail(item.comic),
+                          ),
+                        ],
+                        const SizedBox(height: 24),
+                        const _SectionHeader(
+                          title: 'Daily Updates',
+                          trailingLabel: 'Popular',
+                        ),
+                        const SizedBox(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: filteredComics.isEmpty
+                              ? _EmptyCategoryCard(
+                                  category: _selectedCategory,
+                                  onReset: () {
+                                    setState(() => _selectedCategory = 'All');
+                                  },
+                                )
+                              : _DailyUpdatesGrid(
+                                  comics: filteredComics,
+                                  onComicTap: _openComicDetail,
+                                ),
+                        ),
+                      ],
                     ),
-            ),
-          ],
-        ),
-      ),
+                  ),
+                ),
     );
   }
 
@@ -248,6 +278,74 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+class _ErrorStateCard extends StatelessWidget {
+  const _ErrorStateCard({
+    required this.message,
+    required this.onRetry,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.wifi_off_rounded,
+                size: 38,
+                color: AppColors.textSecondary,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Gagal memuat komik',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12.5,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: onRetry,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: AppColors.background,
+                  shape: const StadiumBorder(),
+                ),
+                child: const Text('Coba Lagi'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _FeaturedHeroCarousel extends StatelessWidget {
   const _FeaturedHeroCarousel({
     required this.comics,
@@ -285,142 +383,143 @@ class _FeaturedHeroCarousel extends StatelessWidget {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(20),
                 child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ImagePlaceholder(
-                    imagePath: comic.bannerImage ?? comic.coverImage,
-                    borderRadius: 20,
-                    backgroundColor: const Color(0xFF1C1B1B),
-                    borderColor: AppColors.border,
-                    iconSize: 42,
-                    iconColor: AppColors.textPrimary.withValues(alpha: 0.28),
-                  ),
-                  IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.transparent,
-                            AppColors.background.withValues(alpha: 0.72),
-                            AppColors.background,
-                          ],
-                          stops: const [0.18, 0.62, 1.0],
+                  fit: StackFit.expand,
+                  children: [
+                    ImagePlaceholder(
+                      imagePath: comic.bannerImage ?? comic.coverImage,
+                      borderRadius: 20,
+                      backgroundColor: const Color(0xFF1C1B1B),
+                      borderColor: AppColors.border,
+                      iconSize: 42,
+                      iconColor: AppColors.textPrimary.withValues(alpha: 0.28),
+                    ),
+                    IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              AppColors.background.withValues(alpha: 0.72),
+                              AppColors.background,
+                            ],
+                            stops: const [0.18, 0.62, 1.0],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    left: 16,
-                    right: 16,
-                    bottom: 16,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.primary,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                genreLabel,
-                                style: const TextStyle(
-                                  color: AppColors.background,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 16,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primary,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  genreLabel,
+                                  style: const TextStyle(
+                                    color: AppColors.background,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: List.generate(comics.length, (dotIdx) {
-                                final isActive = dotIdx == currentIndex;
-                                return GestureDetector(
-                                  onTap: () => onDotTap(dotIdx),
-                                  behavior: HitTestBehavior.opaque,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 3,
-                                      vertical: 6,
-                                    ),
-                                    child: AnimatedContainer(
-                                      duration:
-                                          const Duration(milliseconds: 180),
-                                      width: isActive ? 20 : 6,
-                                      height: 6,
-                                      decoration: BoxDecoration(
-                                        color: isActive
-                                            ? AppColors.primary
-                                            : AppColors.textPrimary
-                                                .withValues(alpha: 0.4),
-                                        borderRadius:
-                                            BorderRadius.circular(999),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: List.generate(comics.length, (dotIdx) {
+                                  final isActive = dotIdx == currentIndex;
+                                  return GestureDetector(
+                                    onTap: () => onDotTap(dotIdx),
+                                    behavior: HitTestBehavior.opaque,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 3,
+                                        vertical: 6,
+                                      ),
+                                      child: AnimatedContainer(
+                                        duration:
+                                            const Duration(milliseconds: 180),
+                                        width: isActive ? 20 : 6,
+                                        height: 6,
+                                        decoration: BoxDecoration(
+                                          color: isActive
+                                              ? AppColors.primary
+                                              : AppColors.textPrimary
+                                                  .withValues(alpha: 0.4),
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                );
-                              }),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          comic.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.4,
-                            height: 1.15,
+                                  );
+                                }),
+                              ),
+                            ],
                           ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          comic.synopsis,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: AppColors.textPrimary.withValues(alpha: 0.9),
-                            fontSize: 12.5,
-                            height: 1.35,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        ElevatedButton.icon(
-                          onPressed: () => onReadNowTap(comic),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            foregroundColor: AppColors.background,
-                            elevation: 0,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 18,
-                              vertical: 10,
-                            ),
-                            shape: const StadiumBorder(),
-                            textStyle: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
+                          const SizedBox(height: 8),
+                          Text(
+                            comic.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.4,
+                              height: 1.15,
                             ),
                           ),
-                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                          label: const Text('Read Now'),
-                        ),
-                      ],
+                          const SizedBox(height: 6),
+                          Text(
+                            comic.synopsis,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color:
+                                  AppColors.textPrimary.withValues(alpha: 0.9),
+                              fontSize: 12.5,
+                              height: 1.35,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          ElevatedButton.icon(
+                            onPressed: () => onReadNowTap(comic),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              foregroundColor: AppColors.background,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                                vertical: 10,
+                              ),
+                              shape: const StadiumBorder(),
+                              textStyle: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                            label: const Text('Read Now'),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
               ),
             );
           },
@@ -455,18 +554,15 @@ class _CategoryFilterBar extends StatelessWidget {
           final isSelected = category == selectedCategory;
 
           return Material(
-            color: isSelected ? AppColors.primary : AppColors.background,
+            color: isSelected ? AppColors.primary : AppColors.surface,
             shape: StadiumBorder(
               side: isSelected
                   ? BorderSide.none
-                  : BorderSide(
-                      color: AppColors.textPrimary.withValues(alpha: 0.3),
-                      width: 1,
-                    ),
+                  : const BorderSide(color: AppColors.border, width: 1),
             ),
+            clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: () => onSelected(category),
-              customBorder: const StadiumBorder(),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -479,7 +575,7 @@ class _CategoryFilterBar extends StatelessWidget {
                       color: isSelected
                           ? AppColors.background
                           : AppColors.textPrimary,
-                      fontSize: 12,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -517,12 +613,12 @@ class _SectionHeader extends StatelessWidget {
             title,
             style: const TextStyle(
               color: AppColors.textPrimary,
-              fontSize: 20,
+              fontSize: 18,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.2,
             ),
           ),
-          if (trailingActionLabel != null)
+          if (trailingActionLabel != null && onTrailingTap != null)
             GestureDetector(
               onTap: onTrailingTap,
               behavior: HitTestBehavior.opaque,
@@ -532,7 +628,7 @@ class _SectionHeader extends StatelessWidget {
                   trailingActionLabel!,
                   style: const TextStyle(
                     color: AppColors.primary,
-                    fontSize: 12,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -542,15 +638,27 @@ class _SectionHeader extends StatelessWidget {
             Text(
               trailingLabel!,
               style: const TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
               ),
             ),
         ],
       ),
     );
   }
+}
+
+class _ContinueReadingItem {
+  const _ContinueReadingItem({
+    required this.comic,
+    required this.chapterLabel,
+    required this.progress,
+  });
+
+  final ComicModel comic;
+  final String chapterLabel;
+  final double progress;
 }
 
 class _ContinueReadingList extends StatelessWidget {
@@ -565,7 +673,7 @@ class _ContinueReadingList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 204,
+      height: 198,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -574,10 +682,13 @@ class _ContinueReadingList extends StatelessWidget {
         itemBuilder: (context, index) {
           final item = items[index];
           return SizedBox(
-            width: 144,
+            width: 112,
             child: Material(
               color: AppColors.surface,
-              borderRadius: BorderRadius.circular(12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: const BorderSide(color: AppColors.border, width: 1),
+              ),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: () => onItemTap(item),
@@ -586,23 +697,19 @@ class _ContinueReadingList extends StatelessWidget {
                   children: [
                     ImagePlaceholder(
                       imagePath: item.comic.coverImage,
-                      width: 144,
-                      height: 138,
+                      height: 132,
+                      width: double.infinity,
                       borderRadius: 0,
                       backgroundColor: const Color(0xFF1C1B1B),
                       borderColor: AppColors.border,
-                      iconSize: 28,
-                      iconColor: AppColors.textPrimary.withValues(alpha: 0.3),
+                      iconSize: 26,
                     ),
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
+                        padding: const EdgeInsets.fromLTRB(8, 7, 8, 8),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
                               item.comic.title,
@@ -610,35 +717,32 @@ class _ContinueReadingList extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 color: AppColors.textPrimary,
-                                fontSize: 13.5,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                            const SizedBox(height: 2),
                             Text(
                               item.chapterLabel,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                color: AppColors.textPrimary,
-                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                                fontSize: 11,
+                              ),
+                            ),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: LinearProgressIndicator(
+                                value: item.progress.clamp(0.0, 1.0),
+                                minHeight: 4,
+                                backgroundColor: AppColors.border,
+                                valueColor: const AlwaysStoppedAnimation<Color>(
+                                  AppColors.primary,
+                                ),
                               ),
                             ),
                           ],
                         ),
-                      ),
-                    ),
-                    SizedBox(
-                      height: 4,
-                      width: double.infinity,
-                      child: Stack(
-                        children: [
-                          Container(color: const Color(0xFF1C1B1B)),
-                          FractionallySizedBox(
-                            widthFactor: item.progress,
-                            child: Container(color: AppColors.primary),
-                          ),
-                        ],
                       ),
                     ),
                   ],
@@ -663,171 +767,151 @@ class _DailyUpdatesGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: comics.length,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-        childAspectRatio: 0.56,
-      ),
-      itemBuilder: (context, index) {
-        final comic = comics[index];
-        final primaryGenre =
-            comic.genres.isNotEmpty ? comic.genres.first : comic.status;
-        final hasUpdateBadge =
-            comic.releaseDay != null || comic.status == 'Ongoing';
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final crossAxisCount = constraints.maxWidth >= 560 ? 3 : 2;
+        return GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
+          itemCount: comics.length,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: crossAxisCount,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            childAspectRatio: 0.54,
+          ),
+          itemBuilder: (context, index) {
+            final comic = comics[index];
+            final primaryGenre = comic.genres.isNotEmpty
+                ? comic.genres.first
+                : comic.status;
 
-        return Material(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(12),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => onComicTap(comic),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AspectRatio(
-                  aspectRatio: 3 / 4,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ImagePlaceholder(
-                        imagePath: comic.coverImage,
-                        borderRadius: 0,
-                        backgroundColor: const Color(0xFF1C1B1B),
-                        borderColor: AppColors.border,
-                        iconSize: 30,
-                        iconColor: AppColors.textPrimary.withValues(alpha: 0.3),
-                      ),
-                      if (hasUpdateBadge)
-                        Positioned(
-                          top: 8,
-                          left: 8,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.primary,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: const Text(
-                              'UP',
-                              style: TextStyle(
-                                color: AppColors.background,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.5,
-                              ),
+            return Material(
+              color: AppColors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: const BorderSide(color: AppColors.border, width: 1),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => onComicTap(comic),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AspectRatio(
+                      aspectRatio: 3 / 4,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ImagePlaceholder(
+                            imagePath: comic.coverImage,
+                            borderRadius: 0,
+                            backgroundColor: const Color(0xFF1C1B1B),
+                            borderColor: AppColors.border,
+                            iconSize: 30,
+                            iconColor: AppColors.textPrimary.withValues(
+                              alpha: 0.3,
                             ),
                           ),
-                        ),
-                      Positioned(
-                        top: 6,
-                        right: 6,
-                        child: ValueListenableBuilder<Set<String>>(
-                          valueListenable: DummyData.bookmarkedIds,
-                          builder: (context, bookmarkedIds, _) {
-                            final isBookmarked =
-                                bookmarkedIds.contains(comic.id);
-                            return Material(
-                              color:
-                                  AppColors.background.withValues(alpha: 0.78),
-                              shape: CircleBorder(
-                                side: BorderSide(
-                                  color: isBookmarked
-                                      ? AppColors.primary.withValues(alpha: 0.7)
-                                      : AppColors.border,
-                                ),
+                          Positioned(
+                            top: 8,
+                            left: 8,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
                               ),
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                onTap: () =>
-                                    DummyData.toggleBookmark(comic.id),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(5),
-                                  child: Icon(
-                                    isBookmarked
-                                        ? Icons.bookmark_rounded
-                                        : Icons.bookmark_border_rounded,
-                                    size: 16,
-                                    color: isBookmarked
-                                        ? AppColors.primary
-                                        : AppColors.textPrimary,
-                                  ),
-                                ),
+                              decoration: BoxDecoration(
+                                color: AppColors.primary,
+                                borderRadius: BorderRadius.circular(999),
                               ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          comic.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
                               child: Text(
                                 primaryGenre,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  color: AppColors.textPrimary,
-                                  fontSize: 12,
+                                  color: AppColors.background,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 6),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Icon(
-                                  Icons.star_rounded,
-                                  size: 14,
-                                  color: AppColors.primary,
-                                ),
-                                const SizedBox(width: 2),
                                 Text(
-                                  comic.rating.toStringAsFixed(1),
+                                  comic.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     color: AppColors.textPrimary,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
                                   ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  comic.author,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: AppColors.textSecondary,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  comic.status,
+                                  style: const TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.star_rounded,
+                                      size: 14,
+                                      color: AppColors.primary,
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      comic.rating.toStringAsFixed(1),
+                                      style: const TextStyle(
+                                        color: AppColors.textPrimary,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
                           ],
                         ),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -850,45 +934,47 @@ class _EmptyCategoryCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.border),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           const Icon(
             Icons.auto_stories_outlined,
-            size: 32,
+            size: 34,
             color: AppColors.textSecondary,
           ),
           const SizedBox(height: 10),
           Text(
-            'No $category updates right now',
+            'No $category comics found',
             style: const TextStyle(
               color: AppColors.textPrimary,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 8),
-          TextButton(
+          const SizedBox(height: 6),
+          const Text(
+            'Try another category or reset the filter to browse all updates.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12.5,
+            ),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton(
             onPressed: onReset,
-            style: TextButton.styleFrom(foregroundColor: AppColors.primary),
-            child: const Text('Show all genres'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: AppColors.background,
+              shape: const StadiumBorder(),
+            ),
+            child: const Text('Show All'),
           ),
         ],
       ),
     );
   }
-}
-
-class _ContinueReadingItem {
-  const _ContinueReadingItem({
-    required this.comic,
-    required this.chapterLabel,
-    required this.progress,
-  });
-
-  final ComicModel comic;
-  final String chapterLabel;
-  final double progress;
 }

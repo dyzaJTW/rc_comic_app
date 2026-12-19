@@ -1,43 +1,180 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
 import 'package:rc_comic_app/data/dummy_data.dart';
 import 'package:rc_comic_app/models/comic_model.dart';
 import 'package:rc_comic_app/models/comment_model.dart';
 import 'package:rc_comic_app/models/episode_model.dart';
 
-/// REST API contract layer for the RC Comic App.
-///
-/// Currently backed by [DummyData] for standalone frontend prototyping.
-/// Backend integration team can swap each method body with HTTP calls
-/// (e.g. Dio / http) and deserialize responses via `Model.fromJson(json)`.
+/// REST/GraphQL API service for RC Comic App using the official AniList API.
 class ApiService {
-  const ApiService({this.baseUrl = 'https://api.rc-comics.example/v1'});
+  const ApiService({this.baseUrl = 'https://graphql.anilist.co'});
 
   final String baseUrl;
 
-  /// GET /auth/login
+  String _cleanDescription(dynamic raw) {
+    final text = (raw ?? '').toString().trim();
+    if (text.isEmpty) {
+      return 'Ketuk untuk melihat detail dan daftar chapter.';
+    }
+    return text
+        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&#039;', "'")
+        .trim();
+  }
+
+  String _formatStatus(dynamic rawStatus) {
+    switch ((rawStatus ?? '').toString().toUpperCase()) {
+      case 'RELEASING':
+        return 'Ongoing';
+      case 'FINISHED':
+        return 'Completed';
+      case 'HIATUS':
+        return 'Hiatus';
+      case 'CANCELLED':
+        return 'Cancelled';
+      default:
+        return 'Ongoing';
+    }
+  }
+
   Future<bool> login({required String email, required String password}) async {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     return email.isNotEmpty && password.isNotEmpty;
   }
 
-  /// GET /comics?genre=&search=
+  /// Mengambil daftar komik aman (isAdult: false) dari AniList GraphQL API
   Future<List<ComicModel>> fetchComics({String? genre, String? query}) async {
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    return DummyData.comics;
+    const gqlQuery = '''
+      query (\$page: Int, \$perPage: Int, \$search: String, \$genre: String) {
+        Page(page: \$page, perPage: \$perPage) {
+          media(
+            type: MANGA,
+            isAdult: false,
+            sort: POPULARITY_DESC,
+            search: \$search,
+            genre: \$genre
+          ) {
+            id
+            title {
+              english
+              romaji
+              native
+            }
+            description(asHtml: false)
+            genres
+            coverImage {
+              extraLarge
+              large
+            }
+            bannerImage
+            averageScore
+            popularity
+            favourites
+            status
+            chapters
+          }
+        }
+      }
+    ''';
+
+    final Map<String, dynamic> variables = {'page': 1, 'perPage': 20};
+
+    if (query != null && query.trim().isNotEmpty) {
+      variables['search'] = query.trim();
+    }
+
+    final normalizedGenre = genre?.trim();
+    if (normalizedGenre != null &&
+        normalizedGenre.isNotEmpty &&
+        normalizedGenre.toLowerCase() != 'all') {
+      variables['genre'] = normalizedGenre;
+    }
+
+    final response = await http.post(
+      Uri.parse(baseUrl),
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: jsonEncode({'query': gqlQuery, 'variables': variables}),
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception('Gagal mengambil daftar komik (${response.statusCode})');
+    }
+
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final pageData = decoded['data']?['Page'] as Map<String, dynamic>?;
+    final items = (pageData?['media'] as List<dynamic>?) ?? const [];
+
+    final comics = [];
+    for (final item in items) {
+      if (item is! Map<String, dynamic>) continue;
+
+      final titleObj = (item['title'] as Map<String, dynamic>?) ?? const {};
+      final title =
+          (titleObj['english'] ??
+                  titleObj['romaji'] ??
+                  titleObj['native'] ??
+                  'Untitled')
+              .toString()
+              .trim();
+
+      final coverObj =
+          (item['coverImage'] as Map<String, dynamic>?) ?? const {};
+      final coverUrl = (coverObj['extraLarge'] ?? coverObj['large'])
+          ?.toString();
+      final bannerUrl = (item['bannerImage'] ?? coverUrl)?.toString();
+
+      final rawGenres = (item['genres'] as List<dynamic>?) ?? const [];
+      final genres = rawGenres.map((g) => g.toString()).toList();
+
+      final scoreNum = (item['averageScore'] as num?)?.toDouble();
+      final rating = scoreNum != null ? (scoreNum / 20.0) : 4.5;
+
+      comics.add(
+        ComicModel.fromJson({
+          'id': (item['id'] ?? '').toString(),
+          'title': title.isNotEmpty ? title : 'Untitled',
+          'author': 'AniList',
+          'synopsis': _cleanDescription(item['description']),
+          'genres': genres.isNotEmpty ? genres : const ['Manga'],
+          'cover_image': coverUrl,
+          'banner_image': bannerUrl,
+          'rating': double.parse(rating.toStringAsFixed(1)),
+          'view_count': (item['popularity'] as num?)?.toInt() ?? 0,
+          'subscriber_count': (item['favourites'] as num?)?.toInt() ?? 0,
+          'status': _formatStatus(item['status']),
+          'release_day': 'Weekly',
+          'is_featured': false,
+          'episode_count': (item['chapters'] as num?)?.toInt() ?? 0,
+        }),
+      );
+    }
+
+    return comics.cast<ComicModel>();
   }
 
-  /// GET /comics/{comicId}/episodes
+  /// Sementara pakai data dummy karena AniList hanya menyediakan metadata/katalog.
   Future<List<EpisodeModel>> fetchEpisodes(String comicId) async {
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await Future<void>.delayed(const Duration(milliseconds: 150));
     return DummyData.episodesForComic(comicId);
   }
 
-  /// GET /episodes/{episodeId}/comments
+  /// Sementara dikosongkan karena AniList tidak menyediakan gambar halaman chapter.
+  Future<List<String>> fetchChapterPanels(String episodeId) async {
+    return const [];
+  }
+
   Future<List<CommentModel>> fetchComments(String episodeId) async {
     await Future<void>.delayed(const Duration(milliseconds: 200));
     return DummyData.commentsForEpisode(episodeId);
   }
 
-  /// POST /episodes/{episodeId}/comments
   Future<CommentModel> postComment({
     required String comicId,
     required String episodeId,
@@ -53,13 +190,11 @@ class ApiService {
     );
   }
 
-  /// POST /users/me/bookmarks/{comicId}
   Future<void> toggleBookmark(String comicId) async {
     await Future<void>.delayed(const Duration(milliseconds: 150));
     DummyData.toggleBookmark(comicId);
   }
 
-  /// POST /users/me/history
   Future<void> recordReadingProgress({
     required String comicId,
     required String episodeId,

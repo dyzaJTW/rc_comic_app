@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:rc_comic_app/api_service.dart';
 import 'package:rc_comic_app/core/theme/app_colors.dart';
 import 'package:rc_comic_app/data/dummy_data.dart';
 import 'package:rc_comic_app/models/comic_model.dart';
@@ -35,21 +36,45 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
     'Dec',
   ];
 
-  late final List<EpisodeModel> _episodes;
-  late final Set<String> _readEpisodeIds;
+  final ApiService _apiService = const ApiService();
+  List<EpisodeModel> _episodes = [];
+  final Set<String> _readEpisodeIds = {};
 
   ScaffoldMessengerState? _scaffoldMessenger;
+  bool _isLoadingEpisodes = true;
+  String? _episodesError;
   bool _isSynopsisExpanded = false;
   bool _sortAscending = true;
 
   @override
   void initState() {
     super.initState();
-    _episodes = DummyData.episodesForComic(widget.comic.id);
-    _readEpisodeIds = _episodes
-        .where((episode) => episode.isRead)
-        .map((episode) => episode.id)
-        .toSet();
+    _loadEpisodes();
+  }
+
+  Future<void> _loadEpisodes() async {
+    setState(() {
+      _isLoadingEpisodes = true;
+      _episodesError = null;
+    });
+
+    try {
+      final episodes = await _apiService.fetchEpisodes(widget.comic.id);
+      if (!mounted) return;
+      setState(() {
+        _episodes = episodes;
+        _readEpisodeIds.addAll(
+          episodes.where((e) => e.isRead).map((e) => e.id),
+        );
+        _isLoadingEpisodes = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _episodesError = e.toString();
+        _isLoadingEpisodes = false;
+      });
+    }
   }
 
   @override
@@ -162,9 +187,14 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.only(bottom: 32),
-        child: Column(
+      body: RefreshIndicator(
+        color: AppColors.primary,
+        backgroundColor: AppColors.surface,
+        onRefresh: _loadEpisodes,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 32),
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ValueListenableBuilder<Set<String>>(
@@ -176,6 +206,7 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                   isBookmarked: isBookmarked,
                   onBackTap: () => Navigator.of(context).pop(),
                   onBookmarkTap: () {
+                    DummyData.cacheComic(widget.comic);
                     DummyData.toggleBookmark(comic.id);
                     final nowBookmarked = DummyData.isBookmarked(comic.id);
                     _showFeedback(
@@ -279,9 +310,11 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                     width: double.infinity,
                     height: 48,
                     child: ElevatedButton.icon(
-                      onPressed: primaryEpisode == null
-                          ? () => _showFeedback('No episodes available yet')
-                          : () => _openEpisodeReader(primaryEpisode),
+                      onPressed: _isLoadingEpisodes
+                          ? null
+                          : primaryEpisode == null
+                              ? () => _showFeedback('No episodes available yet')
+                              : () => _openEpisodeReader(primaryEpisode),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primary,
                         foregroundColor: AppColors.background,
@@ -380,7 +413,74 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  if (displayedEpisodes.isEmpty)
+                  if (_isLoadingEpisodes)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 36),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: const Center(
+                        child: CircularProgressIndicator(
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    )
+                  else if (_episodesError != null)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 28,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Column(
+                        children: [
+                          const Icon(
+                            Icons.wifi_off_rounded,
+                            size: 32,
+                            color: AppColors.textSecondary,
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'Gagal memuat daftar episode',
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _episodesError!,
+                            textAlign: TextAlign.center,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          ElevatedButton(
+                            onPressed: _loadEpisodes,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              foregroundColor: AppColors.background,
+                              shape: const StadiumBorder(),
+                            ),
+                            child: const Text('Coba Lagi'),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (displayedEpisodes.isEmpty)
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(
@@ -443,6 +543,7 @@ class _ComicDetailScreenState extends State<ComicDetailScreen> {
               ),
             ),
           ],
+        ),
         ),
       ),
     );

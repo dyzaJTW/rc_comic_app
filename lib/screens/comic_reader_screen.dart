@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:rc_comic_app/api_service.dart';
 import 'package:rc_comic_app/core/theme/app_colors.dart';
 import 'package:rc_comic_app/data/dummy_data.dart';
 import 'package:rc_comic_app/models/comic_model.dart';
@@ -29,14 +30,18 @@ class ComicReaderScreen extends StatefulWidget {
 class _ComicReaderScreenState extends State<ComicReaderScreen> {
   static const List<double> _stripAspectRatios = [0.72, 0.80, 0.68, 0.75];
 
+  final ApiService _apiService = const ApiService();
   late final ScrollController _scrollController;
   late final List<EpisodeModel> _episodes;
   late EpisodeModel _currentEpisode;
 
   final Map<String, List<CommentModel>> _commentsByEpisode = {};
+  final Map<String, List<String>> _panelsByEpisode = {};
   final Set<String> _likedEpisodeIds = {};
 
   bool _showOverlays = true;
+  bool _isLoadingPanels = true;
+  String? _panelsError;
 
   @override
   void initState() {
@@ -51,6 +56,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     }
     _currentEpisode = widget.episode;
     _loadCommentsForEpisode(_currentEpisode.id);
+    _loadPanels(_currentEpisode.id);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       DummyData.markEpisodeRead(
         comicId: widget.comic.id,
@@ -58,6 +64,47 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       );
       widget.onEpisodeRead?.call(_currentEpisode.id);
     });
+  }
+
+  Future<void> _loadPanels(String episodeId, {bool forceRefresh = false}) async {
+    if (!forceRefresh && _panelsByEpisode.containsKey(episodeId)) {
+      setState(() {
+        _isLoadingPanels = false;
+        _panelsError = null;
+      });
+      return;
+    }
+
+    if (!forceRefresh && _currentEpisode.panelImages.isNotEmpty) {
+      setState(() {
+        _panelsByEpisode[episodeId] = _currentEpisode.panelImages
+            .whereType<String>()
+            .toList();
+        _isLoadingPanels = false;
+        _panelsError = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _isLoadingPanels = true;
+      _panelsError = null;
+    });
+
+    try {
+      final panels = await _apiService.fetchChapterPanels(episodeId);
+      if (!mounted || _currentEpisode.id != episodeId) return;
+      setState(() {
+        _panelsByEpisode[episodeId] = panels;
+        _isLoadingPanels = false;
+      });
+    } catch (e) {
+      if (!mounted || _currentEpisode.id != episodeId) return;
+      setState(() {
+        _panelsError = e.toString();
+        _isLoadingPanels = false;
+      });
+    }
   }
 
   @override
@@ -76,6 +123,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   bool get _hasNextEpisode => _currentEpisodeIndex < _episodes.length - 1;
 
   List<String?> get _resolvedPanels {
+    final cached = _panelsByEpisode[_currentEpisode.id];
+    if (cached != null && cached.isNotEmpty) {
+      return cached;
+    }
     if (_currentEpisode.panelImages.isNotEmpty) {
       return _currentEpisode.panelImages;
     }
@@ -95,6 +146,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       _currentEpisode = episode;
       _loadCommentsForEpisode(episode.id);
     });
+    _loadPanels(episode.id);
     DummyData.markEpisodeRead(comicId: widget.comic.id, episodeId: episode.id);
     widget.onEpisodeRead?.call(episode.id);
     if (_scrollController.hasClients) {
@@ -296,36 +348,145 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
           GestureDetector(
             onTap: _toggleOverlays,
             behavior: HitTestBehavior.opaque,
-            child: ListView.builder(
-              controller: _scrollController,
-              padding: EdgeInsets.zero,
-              itemCount: panels.length + 1,
-              itemBuilder: (context, index) {
-                if (index == panels.length) {
-                  return _ReaderEndFooter(
-                    episode: _currentEpisode,
-                    hasPrevious: _hasPreviousEpisode,
-                    hasNext: _hasNextEpisode,
-                    commentCount: displayCommentCount,
-                    onPrevious: _goToPreviousEpisode,
-                    onNext: _goToNextEpisode,
-                    onOpenComments: _openCommentsSheet,
-                  );
-                }
+            child: _isLoadingPanels
+                ? const Center(
+                    child: CircularProgressIndicator(color: AppColors.primary),
+                  )
+                : _panelsError != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(24),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.wifi_off_rounded,
+                              size: 38,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Gagal memuat panel chapter',
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _panelsError!,
+                              textAlign: TextAlign.center,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AppColors.textSecondary,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            ElevatedButton(
+                              onPressed: () => _loadPanels(
+                                _currentEpisode.id,
+                                forceRefresh: true,
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.primary,
+                                foregroundColor: AppColors.background,
+                                shape: const StadiumBorder(),
+                              ),
+                              child: const Text('Coba Lagi'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                : RefreshIndicator(
+                    color: AppColors.primary,
+                    backgroundColor: AppColors.surface,
+                    onRefresh: () =>
+                        _loadPanels(_currentEpisode.id, forceRefresh: true),
+                    child: ListView.builder(
+                      controller: _scrollController,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.zero,
+                      itemCount: panels.length + 1,
+                      itemBuilder: (context, index) {
+                        if (index == panels.length) {
+                          return _ReaderEndFooter(
+                            episode: _currentEpisode,
+                            hasPrevious: _hasPreviousEpisode,
+                            hasNext: _hasNextEpisode,
+                            commentCount: displayCommentCount,
+                            onPrevious: _goToPreviousEpisode,
+                            onNext: _goToNextEpisode,
+                            onOpenComments: _openCommentsSheet,
+                          );
+                        }
 
-                final aspectRatio =
-                    _stripAspectRatios[index % _stripAspectRatios.length];
-                return ImagePlaceholder(
-                  imagePath: panels[index],
-                  aspectRatio: aspectRatio,
-                  borderRadius: 0,
-                  backgroundColor: AppColors.placeholderFill,
-                  borderColor: AppColors.border.withValues(alpha: 0.45),
-                  iconSize: 44,
-                  iconColor: AppColors.textPrimary.withValues(alpha: 0.22),
-                );
-              },
-            ),
+                        final aspectRatio =
+                            _stripAspectRatios[index %
+                                _stripAspectRatios.length];
+                        final panelUrl = panels[index]?.trim();
+
+                        Widget buildFallback() {
+                          return ImagePlaceholder(
+                            aspectRatio: aspectRatio,
+                            borderRadius: 0,
+                            backgroundColor: AppColors.placeholderFill,
+                            borderColor: AppColors.border.withValues(
+                              alpha: 0.45,
+                            ),
+                            iconSize: 44,
+                            iconColor: AppColors.textPrimary.withValues(
+                              alpha: 0.22,
+                            ),
+                          );
+                        }
+
+                        if (panelUrl == null || panelUrl.isEmpty) {
+                          return buildFallback();
+                        }
+
+                        return Image.network(
+                          panelUrl,
+                          width: double.infinity,
+                          fit: BoxFit.fitWidth,
+                          loadingBuilder: (context, child, loadingProgress) {
+                            if (loadingProgress == null) {
+                              return child;
+                            }
+                            return AspectRatio(
+                              aspectRatio: aspectRatio,
+                              child: Container(
+                                color: AppColors.placeholderFill,
+                                alignment: Alignment.center,
+                                child: CircularProgressIndicator(
+                                  color: AppColors.primary,
+                                  value:
+                                      loadingProgress.expectedTotalBytes != null
+                                      ? loadingProgress.cumulativeBytesLoaded /
+                                            loadingProgress.expectedTotalBytes!
+                                      : null,
+                                ),
+                              ),
+                            );
+                          },
+                          errorBuilder: (context, error, stackTrace) =>
+                              buildFallback(),
+                        );
+                      },
+                    ),
+                  ),
           ),
           Positioned(
             top: 0,
