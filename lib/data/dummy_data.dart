@@ -1,17 +1,18 @@
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:rc_comic_app/models/comic_model.dart';
 import 'package:rc_comic_app/models/comment_model.dart';
 import 'package:rc_comic_app/models/episode_model.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Placeholder datasets used until live REST API endpoints are connected.
-///
-/// All image path fields intentionally remain `null` or empty so local assets
-/// or remote URLs can be dropped in seamlessly via [ImagePlaceholder].
+/// Shared app state synced with Supabase Auth, `bookmarks`, and `reading_history`.
 abstract final class DummyData {
+  static SupabaseClient get _supabase => Supabase.instance.client;
+
   static const String currentUserId = 'usr_current';
   static const String currentUsername = 'Diandra';
 
-  /// Shared reactive authentication state (local state before Supabase Auth).
+  /// Shared reactive authentication state (synced with Supabase Auth).
   static final ValueNotifier<bool> isLoggedIn = ValueNotifier<bool>(false);
 
   /// Shared reactive username for the active user session.
@@ -22,7 +23,7 @@ abstract final class DummyData {
   static final ValueNotifier<String> currentUserEmailNotifier =
       ValueNotifier<String>('');
 
-  /// Menyimpan cache objek ComicModel dari API (mis. AniList) agar bisa tampil di Library.
+  /// Menyimpan cache objek ComicModel dari API (mis. AniList) maupun Supabase.
   static final Map<String, ComicModel> _cachedComics = {};
 
   static final List<ComicModel> comics = [
@@ -274,7 +275,7 @@ abstract final class DummyData {
     ),
   ];
 
-  /// Shared reactive set of bookmarked comic IDs synced across screens (mulai kosong).
+  /// Shared reactive set of bookmarked comic IDs synced across screens.
   static final ValueNotifier<Set<String>> bookmarkedIds =
       ValueNotifier<Set<String>>({});
 
@@ -288,6 +289,108 @@ abstract final class DummyData {
   /// Shared reactive list of comments posted by the current user.
   static final ValueNotifier<List<CommentModel>> userComments =
       ValueNotifier<List<CommentModel>>([]);
+
+  /// Sinkronkan sesi login aktif dari Supabase Auth saat aplikasi dibuka.
+  static Future<void> syncSessionFromSupabase() async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) {
+      isLoggedIn.value = false;
+      currentUsernameNotifier.value = 'Guest';
+      currentUserEmailNotifier.value = '';
+      bookmarkedIds.value = {};
+      readComicIds.value = [];
+      return;
+    }
+
+    final email = user.email ?? '';
+    final username = email.contains('@')
+        ? email.split('@').first.trim()
+        : currentUsername;
+
+    currentUsernameNotifier.value = username.isNotEmpty
+        ? username
+        : currentUsername;
+    currentUserEmailNotifier.value = email;
+    isLoggedIn.value = true;
+
+    await loadUserDataFromSupabase();
+  }
+
+  /// Ambil data bookmarks dan reading_history milik user dari Supabase.
+  static Future<void> loadUserDataFromSupabase() async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
+
+    try {
+      final bookmarkRows = await _supabase
+          .from('bookmarks')
+          .select('comic_id, title, cover_image')
+          .eq('user_id', user.id)
+          .order('created_at', ascending: false);
+
+      final loadedBookmarks = <String>{};
+      for (final row in bookmarkRows) {
+        final id = row['comic_id']?.toString() ?? '';
+        if (id.isEmpty) continue;
+        loadedBookmarks.add(id);
+        _cachedComics.putIfAbsent(
+          id,
+          () => ComicModel(
+            id: id,
+            title: row['title']?.toString() ?? 'Untitled Comic',
+            author: 'AniList',
+            synopsis: '',
+            genres: const [],
+            coverImage: row['cover_image']?.toString(),
+            bannerImage: null,
+            rating: 0,
+            viewCount: 0,
+            subscriberCount: 0,
+            status: 'Ongoing',
+            releaseDay: null,
+            isFeatured: false,
+            episodeCount: 0,
+          ),
+        );
+      }
+      bookmarkedIds.value = loadedBookmarks;
+
+      final historyRows = await _supabase
+          .from('reading_history')
+          .select('comic_id, title, cover_image, last_episode')
+          .eq('user_id', user.id)
+          .order('updated_at', ascending: false);
+
+      final loadedHistory = <String>[];
+      for (final row in historyRows) {
+        final id = row['comic_id']?.toString() ?? '';
+        if (id.isEmpty) continue;
+        loadedHistory.add(id);
+        _cachedComics.putIfAbsent(
+          id,
+          () => ComicModel(
+            id: id,
+            title: row['title']?.toString() ?? 'Untitled Comic',
+            author: 'AniList',
+            synopsis: '',
+            genres: const [],
+            coverImage: row['cover_image']?.toString(),
+            bannerImage: null,
+            rating: 0,
+            viewCount: 0,
+            subscriberCount: 0,
+            status: 'Ongoing',
+            releaseDay: null,
+            isFeatured: false,
+            episodeCount: 0,
+          ),
+        );
+      }
+      readComicIds.value = loadedHistory;
+    } catch (e) {
+      debugPrint('Failed to load Supabase user data: $e');
+    }
+  }
 
   /// Simpan objek ComicModel ke cache agar bisa ditampilkan di Library.
   static void cacheComic(ComicModel comic) {
@@ -320,14 +423,19 @@ abstract final class DummyData {
     isLoggedIn.value = true;
   }
 
-  /// Reset sesi login lokal ke status guest / belum login.
-  static void logoutUser() {
+  /// Reset sesi login & sign out dari Supabase.
+  static Future<void> logoutUser() async {
+    try {
+      await _supabase.auth.signOut();
+    } catch (_) {}
     isLoggedIn.value = false;
     currentUsernameNotifier.value = 'Guest';
     currentUserEmailNotifier.value = '';
+    bookmarkedIds.value = {};
+    readComicIds.value = [];
   }
 
-  /// Ambil daftar ComicModel yang sedang di-bookmark (prioritas dari cache API, fallback ke DummyData.comics).
+  /// Ambil daftar ComicModel yang sedang di-bookmark.
   static List<ComicModel> getBookmarkedComics() {
     final result = <ComicModel>[];
     for (final id in bookmarkedIds.value) {
@@ -346,7 +454,7 @@ abstract final class DummyData {
     return result;
   }
 
-  /// Ambil daftar ComicModel dari riwayat baca (prioritas dari cache API, fallback ke DummyData.comics).
+  /// Ambil daftar ComicModel dari riwayat baca.
   static List<ComicModel> getReadComics() {
     final result = <ComicModel>[];
     for (final id in readComicIds.value) {
@@ -363,19 +471,27 @@ abstract final class DummyData {
     return bookmarkedIds.value.contains(comicId);
   }
 
-  /// Toggles bookmark membership for [comicId] and notifies all listeners.
+  /// Toggles bookmark membership for [comicId] and syncs to Supabase.
   static void toggleBookmark(String comicId) {
     final next = Set<String>.from(bookmarkedIds.value);
-    if (!next.add(comicId)) {
+    final added = next.add(comicId);
+    if (!added) {
       next.remove(comicId);
     }
     bookmarkedIds.value = next;
+
+    if (added) {
+      _syncAddBookmarkToSupabase(comicId);
+    } else {
+      _syncRemoveBookmarkFromSupabase(comicId);
+    }
   }
 
   /// Adds [comicId] to bookmarks if not already present.
   static void addBookmark(String comicId) {
     if (bookmarkedIds.value.contains(comicId)) return;
     bookmarkedIds.value = {...bookmarkedIds.value, comicId};
+    _syncAddBookmarkToSupabase(comicId);
   }
 
   /// Removes [comicId] from bookmarks if present.
@@ -383,9 +499,40 @@ abstract final class DummyData {
     if (!bookmarkedIds.value.contains(comicId)) return;
     final next = Set<String>.from(bookmarkedIds.value)..remove(comicId);
     bookmarkedIds.value = next;
+    _syncRemoveBookmarkFromSupabase(comicId);
   }
 
-  /// Records that the user read [episodeId] of [comicId], updating history & Profile stats.
+  static Future<void> _syncAddBookmarkToSupabase(String comicId) async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
+    final comic = getComicById(comicId);
+    try {
+      await _supabase.from('bookmarks').upsert({
+        'user_id': user.id,
+        'comic_id': comicId,
+        'title': comic?.title ?? 'Untitled Comic',
+        'cover_image': comic?.coverImage,
+      }, onConflict: 'user_id,comic_id');
+    } catch (e) {
+      debugPrint('Failed to save bookmark to Supabase: $e');
+    }
+  }
+
+  static Future<void> _syncRemoveBookmarkFromSupabase(String comicId) async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
+    try {
+      await _supabase
+          .from('bookmarks')
+          .delete()
+          .eq('user_id', user.id)
+          .eq('comic_id', comicId);
+    } catch (e) {
+      debugPrint('Failed to delete bookmark from Supabase: $e');
+    }
+  }
+
+  /// Records that the user read [episodeId] of [comicId], updating history & Supabase.
   static void markEpisodeRead({
     required String comicId,
     required String episodeId,
@@ -396,6 +543,24 @@ abstract final class DummyData {
       ...readComicIds.value.where((id) => id != comicId),
     ];
     readComicIds.value = updatedHistory;
+    _syncReadingHistoryToSupabase(comicId);
+  }
+
+  static Future<void> _syncReadingHistoryToSupabase(String comicId) async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
+    final comic = getComicById(comicId);
+    try {
+      await _supabase.from('reading_history').upsert({
+        'user_id': user.id,
+        'comic_id': comicId,
+        'title': comic?.title ?? 'Untitled Comic',
+        'cover_image': comic?.coverImage,
+        'updated_at': DateTime.now().toIso8601String(),
+      }, onConflict: 'user_id,comic_id');
+    } catch (e) {
+      debugPrint('Failed to sync reading history to Supabase: $e');
+    }
   }
 
   /// Adds a new comment by the current user and updates both episode & Profile lists.

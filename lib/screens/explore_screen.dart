@@ -54,7 +54,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
     });
 
     try {
-      final comics = await _apiService.fetchComics(
+      final comics = await _apiService.fetchAllComics(
         genre: _selectedGenre == 'All' ? null : _selectedGenre,
       );
       if (!mounted || requestId != _loadRequestId) return;

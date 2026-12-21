@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:rc_comic_app/api_service.dart';
 import 'package:rc_comic_app/core/theme/app_colors.dart';
 import 'package:rc_comic_app/data/dummy_data.dart';
@@ -29,42 +30,61 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _enterMainApp() {
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute<void>(
-        builder: (_) => const MainScreen(),
-      ),
+      MaterialPageRoute<void>(builder: (_) => const MainScreen()),
     );
   }
 
   Future<void> _handleLogin() async {
     if (_isSubmitting) return;
 
-    final identifier = _identifierController.text.trim();
+    final email = _identifierController.text.trim();
     final password = _passwordController.text;
 
-    if (identifier.isEmpty || password.isEmpty) {
-      _showFeedback('Email/username and password cannot be empty');
+    if (email.isEmpty || password.isEmpty) {
+      _showFeedback('Email and password cannot be empty');
+      return;
+    }
+
+    if (!email.contains('@')) {
+      _showFeedback('Please enter a valid email address');
       return;
     }
 
     setState(() => _isSubmitting = true);
 
     try {
-      final success = await const ApiService().login(
-        email: identifier,
-        password: password,
-      );
-      if (!mounted) return;
-
-      if (success) {
-        DummyData.loginUser(identifier: identifier);
-        if (Navigator.of(context).canPop()) {
-          Navigator.of(context).pop(true);
-        } else {
-          _enterMainApp();
+      final supabase = Supabase.instance.client;
+      if (_isSignUpMode) {
+        final response = await supabase.auth.signUp(
+          email: email,
+          password: password,
+        );
+        if (!mounted) return;
+        if (response.session == null) {
+          _showFeedback(
+            'Account created! Please check your email to verify, then sign in.',
+          );
+          setState(() => _isSignUpMode = false);
+          return;
         }
       } else {
-        _showFeedback('Sign in failed. Please check your credentials.');
+        await supabase.auth.signInWithPassword(
+          email: email,
+          password: password,
+        );
       }
+
+      await DummyData.syncSessionFromSupabase();
+      if (!mounted) return;
+
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop(true);
+      } else {
+        _enterMainApp();
+      }
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      _showFeedback(e.message);
     } catch (_) {
       if (!mounted) return;
       _showFeedback('Unable to sign in right now. Please try again.');
@@ -108,22 +128,12 @@ class _LoginScreenState extends State<LoginScreen> {
   }) {
     return InputDecoration(
       hintText: hintText,
-      hintStyle: const TextStyle(
-        color: AppColors.textSecondary,
-        fontSize: 14,
-      ),
+      hintStyle: const TextStyle(color: AppColors.textSecondary, fontSize: 14),
       filled: true,
       fillColor: AppColors.surface,
-      prefixIcon: Icon(
-        prefixIcon,
-        color: AppColors.textPrimary,
-        size: 20,
-      ),
+      prefixIcon: Icon(prefixIcon, color: AppColors.textPrimary, size: 20),
       suffixIcon: suffixIcon,
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 16,
-        vertical: 15,
-      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(color: AppColors.border, width: 1),
@@ -212,8 +222,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       hintText: 'Password',
                       prefixIcon: Icons.lock_outline_rounded,
                       suffixIcon: IconButton(
-                        tooltip:
-                            _obscurePassword ? 'Show password' : 'Hide password',
+                        tooltip: _obscurePassword
+                            ? 'Show password'
+                            : 'Hide password',
                         onPressed: () {
                           setState(() => _obscurePassword = !_obscurePassword);
                         },

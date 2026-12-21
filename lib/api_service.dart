@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:rc_comic_app/data/dummy_data.dart';
 import 'package:rc_comic_app/models/comic_model.dart';
@@ -201,5 +202,111 @@ class ApiService {
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 150));
     DummyData.markEpisodeRead(comicId: comicId, episodeId: episodeId);
+  }
+
+  static const String _comicVineApiKey =
+      'bbaebee2dbd8ea6660146dc0b1d5f83206651d04';
+
+  /// Ambil daftar komik Marvel dari ComicVine API dan map ke ComicModel.
+  Future<List<ComicModel>> fetchMarvelComics({String query = 'Marvel'}) async {
+    final rawUrl =
+        'https://comicvine.gamespot.com/api/search/'
+        '?api_key=$_comicVineApiKey'
+        '&format=json'
+        '&resources=volume'
+        '&query=${Uri.encodeComponent(query)}'
+        '&limit=20';
+
+    // Menggunakan CORS proxy ringan agar tidak diblokir browser di Flutter Web
+    // Ganti corsproxy.io dengan allorigins.win
+    final proxyUrl =
+        'https://bchivyhuskcivtkabqkl.supabase.co/functions/v1/comicvine-proxy?query=${Uri.encodeComponent(query)}';
+    final response = await http.get(Uri.parse(proxyUrl));
+    if (response.statusCode != 200) {
+      throw Exception('ComicVine error: ${response.statusCode}');
+    }
+
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final results = (data['results'] as List<dynamic>?) ?? [];
+
+    return results.map((item) {
+      final map = item as Map<String, dynamic>;
+      final id = map['id']?.toString() ?? '';
+      final imageMap = map['image'] as Map<String, dynamic>?;
+      final publisherMap = map['publisher'] as Map<String, dynamic>?;
+
+      // 1. Bagian deskripsi (tetap sama, jangan dihapus)
+      final rawDesc =
+          map['deck']?.toString() ??
+          map['description']?.toString() ??
+          'No synopsis available.';
+      final cleanSynopsis = rawDesc.replaceAll(RegExp(r'<[^>]*>'), '').trim();
+
+      // 2. TAMBAHKAN INI (tepat di bawah cleanSynopsis)
+      final rawCover = imageMap?['medium_url']?.toString();
+      final rawBanner = imageMap?['original_url']?.toString();
+
+      const fnBase =
+          'https://bchivyhuskcivtkabqkl.supabase.co/functions/v1/comicvine-proxy';
+      final coverUrl = (rawCover != null && rawCover.isNotEmpty)
+          ? '$fnBase?img=${Uri.encodeComponent(rawCover)}'
+          : null;
+      final bannerUrl = (rawBanner != null && rawBanner.isNotEmpty)
+          ? '$fnBase?img=${Uri.encodeComponent(rawBanner)}'
+          : null;
+
+      return ComicModel(
+        id: 'cv_$id',
+        title: map['name']?.toString() ?? 'Untitled Comic',
+        author: publisherMap?['name']?.toString() ?? 'Marvel Comics',
+        synopsis: cleanSynopsis.isNotEmpty
+            ? cleanSynopsis
+            : 'No synopsis available.',
+        genres: const ['Superhero', 'Action'],
+        // 3. UBAH dua baris ini pakai variabel yang baru dibuat
+        coverImage: coverUrl,
+        bannerImage: bannerUrl,
+        rating: 4.5,
+        viewCount: 0,
+        subscriberCount: 0,
+        status: 'Ongoing',
+        releaseDay: null,
+        isFeatured: false,
+        episodeCount: (map['count_of_issues'] as num?)?.toInt() ?? 0,
+      );
+    }).toList();
+  }
+
+  /// Menggabungkan komik AniList dan Marvel (ComicVine) menjadi satu list.
+  /// Menggabungkan komik AniList dan Marvel (ComicVine) menjadi satu list.
+  Future<List<ComicModel>> fetchAllComics({
+    String? genre,
+    String? query,
+  }) async {
+    final searchQuery = (query != null && query.trim().isNotEmpty)
+        ? query.trim()
+        : null;
+
+    final results = await Future.wait([
+      fetchComics(genre: genre, query: searchQuery),
+      fetchMarvelComics(query: searchQuery ?? 'Marvel').catchError((e) {
+        debugPrint('ERROR COMICVINE: $e');
+        return <ComicModel>[];
+      }),
+    ]);
+
+    final aniListComics = results[0];
+    final marvelComics = results[1];
+    debugPrint(
+      'LOADED: ${aniListComics.length} AniList + ${marvelComics.length} Marvel',
+    );
+
+    final combined = <ComicModel>[...aniListComics, ...marvelComics];
+
+    for (final comic in combined) {
+      DummyData.cacheComic(comic);
+    }
+
+    return combined;
   }
 }
